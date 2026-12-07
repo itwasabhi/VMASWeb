@@ -1,7 +1,7 @@
 """Example: export a (random-weight) policy as a VMASWeb artifact.
 
 Replace `policy` with your trained network; everything else stays the same.
-    python policy_demo/make_demo.py
+    uv run --project python python python/policy_demo/make_demo.py
 """
 
 from pathlib import Path

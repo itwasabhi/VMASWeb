@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node --test web/test/*.test.js
+      - run: node web/policies/build_index.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

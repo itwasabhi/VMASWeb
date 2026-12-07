@@ -1,6 +1,6 @@
 """Dev tool: record real VMAS transitions so the JS port can be checked against them.
 
-    python -m vmasweb.fixtures navigation transport
+    uv run --project python python -m vmasweb.fixtures navigation transport
 """
 
 import json

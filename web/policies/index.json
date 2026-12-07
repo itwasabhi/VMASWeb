@@ -1,4 +1,0 @@
-[
-  {"file": "navigation_random.json", "scenario": "navigation", "name": "navigation (random weights)"},
-  {"file": "transport_random.json", "scenario": "transport", "name": "transport (random weights)"}
-]

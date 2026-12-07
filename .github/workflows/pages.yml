@@ -1,0 +1,19 @@
+# Publishes web/ to GitHub Pages (Settings -> Pages -> Source: GitHub Actions).
+name: pages
+on:
+  push:
+    branches: [main]
+permissions:
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test web/test/*.test.js
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - uses: actions/deploy-pages@v4

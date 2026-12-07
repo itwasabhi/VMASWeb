@@ -1,0 +1,13 @@
+[project]
+name = "vmasweb"
+version = "0.1.0"
+description = "Export VMAS policies for the VMASWeb browser frontend"
+requires-python = ">=3.9"
+dependencies = ["vmas", "torch", "onnx", "onnxscript", "onnxruntime"]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["vmasweb"]

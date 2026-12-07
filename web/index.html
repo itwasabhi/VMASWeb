@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VMASWeb</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 0; color: #222; }
+    main { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px; }
+    canvas { border: 1px solid #ccc; max-width: 100%; height: auto; cursor: pointer; }
+    aside { width: 260px; display: flex; flex-direction: column; gap: 10px; }
+    h1 { font-size: 20px; margin: 0; }
+    label { display: flex; flex-direction: column; gap: 4px; }
+    .row { display: flex; gap: 6px; }
+    button { flex: 1; padding: 6px; }
+    #status { color: #b00; }
+    .help { color: #666; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <main>
+    <canvas id="canvas" width="640" height="640"></canvas>
+    <aside>
+      <h1>VMASWeb</h1>
+      <label>Scenario <select id="scenario"></select></label>
+      <label>Agents <input id="nAgents" type="number" min="1" max="12"></label>
+      <label>Policy <select id="policy"></select></label>
+      <label>Upload policy (.json) <input id="upload" type="file" accept=".json"></label>
+      <div class="row">
+        <button id="play">Pause</button><button id="step">Step</button><button id="reset">Reset</button>
+      </div>
+      <label>Speed <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1"></label>
+      <p id="stats"></p>
+      <p id="status"></p>
+      <p class="help">
+        Click an agent (or press Tab) to drive it with the arrow keys / WASD; the others
+        follow the selected policy. Drop a policy .json anywhere to load it.
+      </p>
+    </aside>
+  </main>
+</body>
+</html>

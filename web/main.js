@@ -24,6 +24,7 @@ function build() {
 
 function reset() {
   sc.reset(rng());
+  for (const p of policies.values()) p.reset(); // recurrent policies start each episode fresh
   t = 0;
   ret = 0;
 }
@@ -48,7 +49,8 @@ async function selectPolicy() {
   if (key === "random" || key === "idle") return;
   try {
     if (!policies.has(key)) policies.set(key, await loadPolicy(key));
-    const { artifact } = policies.get(key);
+    const { artifact, reset } = policies.get(key);
+    reset();
     if (artifact.n_agents !== sc.world.agents.length) {
       $("nAgents").value = artifact.n_agents;
       build();

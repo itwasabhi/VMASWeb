@@ -1,6 +1,6 @@
 # VMASWeb
 
-Play [VMAS](https://github.com/proroklab/VectorizedMultiAgentSimulator) scenarios in the browser: watch ONNX policies roll out, drive agents with the keyboard, or upload your own policy. Fully static, so it can be hosted on GitHub Pages.
+Play [VMAS](https://github.com/proroklab/VectorizedMultiAgentSimulator) scenarios in the browser: watch ONNX policies roll out, drive agents with the keyboard, or upload your own policy. Fully static, hosted on GitHub Pages: **https://itwasabhi.github.io/VMASWeb/**
 
 - `web/`: the site. The VMAS physics is ported to plain JS (`sim.js`, `scenarios/`), and policies run with onnxruntime-web.
 - `python/`: `vmasweb.prepare_artifact()`, which turns a torch policy into an uploadable `.json`, and `vmasweb.train`, which trains one with TorchRL. Python commands run through [uv](https://docs.astral.sh/uv/).
@@ -27,7 +27,9 @@ from vmasweb import prepare_artifact
 prepare_artifact(policy, "navigation", "my_policy.json", n_agents=4)
 ```
 
-`policy` is any `nn.Module` mapping observations of shape `[n_agents, obs_dim]` to actions of shape `[n_agents, act_dim]`. See `python/policy_demo/make_demo.py` (`uv run --project python python python/policy_demo/make_demo.py`). Drop the `.json` on the page to load it.
+`policy` is any `nn.Module` mapping observations of shape `[n_agents, obs_dim]` to actions of shape `[n_agents, act_dim]`. For a recurrent policy, declare its state tensors (any number, any shapes): `prepare_artifact(policy, ..., state={"h": (n_agents, 64)})`, where `policy(obs, h)` returns `(action, next_h)`. The page starts each episode from zeros and feeds the state back in every step.
+
+See `python/policy_demo/make_demo.py` (`uv run --project python python python/policy_demo/make_demo.py`). Drop the `.json` on the page to load it.
 
 ## Bundled policies
 

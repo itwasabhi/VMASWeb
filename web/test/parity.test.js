@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { scenarios } from "../scenarios/index.js";
+import { scenarios, presets } from "../scenarios/index.js";
 import { rng } from "../sim.js";
 
 const TOL = 1e-4;
@@ -36,3 +36,11 @@ for (const name of Object.keys(scenarios)) {
     });
   });
 }
+
+test("presets build", () => {
+  for (const { scenario, layout, nAgents } of presets) {
+    const sc = scenarios[scenario].make({ nAgents, layout });
+    sc.reset(rng(0));
+    assert.ok(sc.observe(sc.world.agents[0]).every(Number.isFinite), `${scenario} ${layout}`);
+  }
+});

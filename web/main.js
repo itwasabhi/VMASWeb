@@ -1,6 +1,6 @@
-import { scenarios } from "./scenarios/index.js";
+import { scenarios, presets } from "./scenarios/index.js";
 import { rng } from "./sim.js";
-import { loadPolicy, keyboardAction, randomAction } from "./controllers.js";
+import { loadPolicy, keyboardAction, randomAction, inScheme } from "./controllers.js";
 
 const MAX_STEPS = 200;
 const VIEW = 1.3; // default half-width of the visible world
@@ -10,43 +10,48 @@ const ctx = canvas.getContext("2d");
 
 const manifest = await (await fetch("policies/index.json")).json();
 const policies = new Map(); // option value -> {artifact, act}
-let sc, t, ret, human = -1, playing = true, busy = false;
+let sc, t, ret, playing = true, busy = false;
 
-// ---------- setup ----------
-for (const name of Object.keys(scenarios)) $("scenario").add(new Option(name, name));
-const mod = () => scenarios[$("scenario").value];
-const layout = () => (mod().layouts ? $("layout").value : undefined);
-
-// Scenario changed: default agent count and layout list.
-function scenarioDefaults() {
-  const { layouts, defaults = {} } = mod();
-  $("nAgents").value = defaults.nAgents ?? 4;
-  $("layoutLabel").hidden = !layouts;
-  $("layout").length = 0;
-  for (const name of Object.keys(layouts ?? {}).sort((a, b) => (b === defaults.layout) - (a === defaults.layout))) {
-    $("layout").add(new Option(name, name));
-  }
+// Human players: [{agent, schemes, label, joined}]. In 2P mode, P1 (WASD) and P2 (arrows)
+// take over agents 0 and 1 on their first key press; until then the selected policy drives.
+let players = [];
+function seatPlayers() {
+  players = aht
+    ? [{ agent: 0, schemes: ["wasd", "arrows"], label: "You", joined: true }]
+    : [
+        { agent: 0, schemes: ["wasd"], label: "P1 · WASD", joined: false },
+        { agent: 1, schemes: ["arrows"], label: "P2 · arrows", joined: false },
+      ];
 }
 
-// Rebuild the scenario from the controls; on a bad combination keep the current one.
-let built = {}; // controls of the current scenario
+// AHT (ad hoc teamwork) mode: the human plays agent 0; each episode samples the partner
+// policy that controls every other agent from a weighted population.
+let aht = false;
+let partner = "idle"; // key of this episode's partner
+let waiting = false; // episode starts on the human's first move
+let episodes = 0; // completed episodes (the log)
+const weights = new Map(); // partner key -> sampling weight (default 1)
+let population = []; // [{key, name}] usable partners for the current scenario
+
+// ---------- setup ----------
+// A preset (scenarios/index.js) fixes scenario, layout and agent count; a policy fits the
+// preset with the same three. `layout` is undefined for scenarios without layouts.
+const presetKey = (scenario, layout, n) =>
+  [scenario, layout ?? scenarios[scenario]?.defaults?.layout ?? "", n].join("/");
+const keyOf = (p) => presetKey(p.scenario, p.layout, p.nAgents);
+const artifactKey = (a) => presetKey(a.scenario, a.layout, a.n_agents);
+
+function presetOptions() {
+  $("preset").replaceChildren(...presets.map((p) => new Option(`${p.group} · ${p.name}`, keyOf(p))));
+}
+const preset = () => presets.find((p) => keyOf(p) === $("preset").value);
+
 function build() {
-  try {
-    sc = mod().make({ nAgents: +$("nAgents").value, layout: layout() });
-  } catch (e) {
-    status("Scenario error: " + e.message);
-    if (built.scenario) {
-      if (built.scenario !== $("scenario").value) ($("scenario").value = built.scenario), scenarioDefaults();
-      $("layout").value = built.layout;
-      $("nAgents").value = built.nAgents;
-    }
-    return false;
-  }
-  built = { scenario: $("scenario").value, layout: $("layout").value, nAgents: $("nAgents").value };
+  const { scenario, layout, nAgents } = preset();
+  sc = scenarios[scenario].make({ nAgents, layout });
   status("");
-  human = -1;
+  seatPlayers();
   reset();
-  return true;
 }
 
 function reset() {
@@ -54,21 +59,98 @@ function reset() {
   for (const p of policies.values()) p.reset(); // recurrent policies start each episode fresh
   t = 0;
   ret = 0;
+  if (aht) {
+    partner = samplePartner();
+    waiting = true;
+  }
 }
+
+// Policies made for the current preset: [{key, name}].
+function scenarioPolicies() {
+  const fits = (a) => artifactKey(a) === $("preset").value;
+  return [
+    ...manifest.filter(fits).map((p) => ({ key: "policies/" + p.file, name: p.name })),
+    ...[...policies].filter(([k, p]) => k.startsWith("upload:") && fits(p.artifact)).map(([key, p]) => ({ key, name: p.artifact.name })),
+  ];
+}
+const BUILTIN = [{ key: "random", name: "Random" }, { key: "idle", name: "Idle" }];
 
 function policyOptions() {
   const sel = $("policy");
   sel.length = 0;
-  const fits = (p) => p.scenario === $("scenario").value && (p.layout ?? mod().defaults?.layout) === layout();
-  for (const p of manifest.filter(fits)) sel.add(new Option(p.name, "policies/" + p.file));
-  for (const [key, p] of policies) {
-    if (key.startsWith("upload:") && fits(p.artifact)) sel.add(new Option(p.artifact.name, key));
-  }
-  sel.add(new Option("Random", "random"));
-  sel.add(new Option("Idle", "idle"));
+  for (const p of [...scenarioPolicies(), ...BUILTIN]) sel.add(new Option(p.name, p.key));
 }
 
-// Load (if needed) and validate the selected policy; match the agent count to it.
+// ---------- AHT partners ----------
+// Load the policies that fit the current preset, then redraw the weights.
+async function refreshPopulation() {
+  const obsDim = sc.observe(sc.world.agents[0]).length;
+  population = [...BUILTIN];
+  for (const p of scenarioPolicies()) {
+    try {
+      if (!policies.has(p.key)) policies.set(p.key, await loadPolicy(p.key));
+      if (policies.get(p.key).artifact.obs_dim === obsDim) population.unshift(p);
+    } catch (e) {
+      status(`Couldn't load partner ${p.name}: ${e.message}`);
+    }
+  }
+  drawPartners();
+}
+
+const weight = (key) => weights.get(key) ?? 1;
+
+function samplePartner() {
+  const total = population.reduce((s, p) => s + weight(p.key), 0);
+  let x = Math.random() * total;
+  for (const p of population) if ((x -= weight(p.key)) < 0) return p.key;
+  return "idle";
+}
+
+function drawPartners() {
+  const total = population.reduce((s, p) => s + weight(p.key), 0);
+  $("partners").replaceChildren(
+    ...population.map((p) => {
+      const row = document.createElement("label");
+      row.className = "partner";
+      const input = Object.assign(document.createElement("input"), { type: "number", min: 0, step: 1, value: weight(p.key) });
+      input.onchange = () => {
+        weights.set(p.key, Math.max(0, +input.value || 0));
+        drawPartners();
+      };
+      const pct = total ? Math.round((100 * weight(p.key)) / total) + "%" : "–";
+      row.append(Object.assign(document.createElement("span"), { textContent: p.name }), input,
+        Object.assign(document.createElement("span"), { className: "pct", textContent: pct }));
+      return row;
+    }),
+  );
+}
+
+const partnerName = (key) => population.find((p) => p.key === key)?.name ?? key;
+
+function logEpisode() {
+  const li = document.createElement("li");
+  li.textContent = `${partnerName(partner)} · return ${ret.toFixed(2)}`;
+  $("log").prepend(li);
+  episodes++;
+}
+
+async function setMode(isAht) {
+  aht = isAht;
+  document.querySelector(`input[name=mode][value=${aht ? "aht" : "2p"}]`).checked = true;
+  history.replaceState(null, "", aht ? "#aht" : location.pathname + location.search);
+  $("policyLabel").hidden = aht;
+  $("ahtPanel").hidden = !aht;
+  if (aht) {
+    episodes = 0;
+    $("log").replaceChildren();
+    await refreshPopulation();
+  }
+  seatPlayers();
+  waiting = false;
+  reset();
+}
+
+// Load (if needed) and validate the selected policy.
 async function selectPolicy() {
   const key = $("policy").value;
   status("");
@@ -77,10 +159,6 @@ async function selectPolicy() {
     if (!policies.has(key)) policies.set(key, await loadPolicy(key));
     const { artifact, reset } = policies.get(key);
     reset();
-    if (artifact.n_agents !== sc.world.agents.length) {
-      $("nAgents").value = artifact.n_agents;
-      if (!build()) throw new Error(`can't build the scenario with ${artifact.n_agents} agents`);
-    }
     const obsDim = sc.observe(sc.world.agents[0]).length;
     if (artifact.obs_dim !== obsDim) throw new Error(`policy expects obs_dim ${artifact.obs_dim}, scenario gives ${obsDim}`);
   } catch (e) {
@@ -93,17 +171,23 @@ async function upload(file) {
   try {
     const p = await loadPolicy(file);
     if (!scenarios[p.artifact.scenario]) throw new Error(`unknown scenario "${p.artifact.scenario}"`);
+    const a = p.artifact;
     const key = "upload:" + file.name;
+    // A policy for a combination the list doesn't offer gets its own preset.
+    if (!presets.some((q) => keyOf(q) === artifactKey(a))) {
+      const layout = a.layout ?? scenarios[a.scenario].defaults?.layout;
+      const extra = { group: "Uploaded", name: `${a.scenario}${layout ? " · " + layout : ""} · ${a.n_agents} agents`, scenario: a.scenario, layout, nAgents: a.n_agents };
+      scenarios[a.scenario].make({ nAgents: extra.nAgents, layout }); // throws if VMAS wouldn't build it either
+      presets.push(extra);
+      presetOptions();
+    }
     policies.set(key, p);
-    $("scenario").value = p.artifact.scenario;
-    scenarioDefaults();
-    if (p.artifact.layout) $("layout").value = p.artifact.layout;
-    if (layout() !== (p.artifact.layout ?? mod().defaults?.layout)) throw new Error(`unknown layout "${p.artifact.layout}"`);
-    $("nAgents").value = p.artifact.n_agents;
+    $("preset").value = artifactKey(a);
     build();
     policyOptions();
     $("policy").value = key;
-    await selectPolicy();
+    if (aht) await rebuilt();
+    else await selectPolicy();
   } catch (e) {
     status("Upload error: " + e.message);
   }
@@ -115,13 +199,14 @@ const status = (msg) => ($("status").textContent = msg);
 async function step() {
   const cur = sc;
   const agents = cur.world.agents;
-  const mode = $("policy").value;
+  const mode = aht ? partner : $("policy").value;
   const policy = policies.get(mode);
   const acts = policy ? await policy.act(agents.map((a) => cur.observe(a))) : null;
   if (cur !== sc) return; // scenario changed while waiting
   agents.forEach((a, i) => {
+    const player = players.find((p) => p.agent === i && p.joined);
     const u =
-      i === human ? keyboardAction(a.uRange)
+      player ? keyboardAction(a.uRange, player.schemes)
       : acts ? acts[i]
       : mode === "random" ? randomAction(a.uRange)
       : [0, 0];
@@ -132,7 +217,10 @@ async function step() {
   const r = cur.rewards();
   ret += r.reduce((x, y) => x + y, 0) / r.length;
   t++;
-  if (cur.done() || t >= MAX_STEPS) reset();
+  if (cur.done() || t >= MAX_STEPS) {
+    if (aht) logEpisode();
+    reset();
+  }
 }
 
 function safeStep() {
@@ -184,32 +272,51 @@ function draw() {
         ctx.stroke();
       });
     }
-    if (i === human) {
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(x, y, len(a.shape.radius) + 3, 0, 2 * Math.PI);
-      ctx.stroke();
-      ctx.lineWidth = 1;
-    }
   });
-  $("stats").textContent = `step ${t} / ${MAX_STEPS} · return ${ret.toFixed(2)}`;
+  // Player rings: dashed until the player joins.
+  for (const p of players) {
+    const a = world.agents[p.agent];
+    if (!a) continue;
+    const [x, y] = px(a.pos);
+    const r = len(a.shape.radius) + 4;
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = p.joined ? 3 : 1.5;
+    ctx.setLineDash(p.joined ? [] : [4, 4]);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1;
+    ctx.font = "600 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = p.joined ? "#111" : "#777";
+    ctx.fillText(p.label, x, y - r - 6);
+  }
+  let stats = `step ${t} / ${MAX_STEPS} · return ${ret.toFixed(2)}`;
+  if (aht) {
+    stats = `Episode ${episodes + 1}` + ($("reveal").checked ? ` · partner: ${partnerName(partner)}` : "") + ` · ${stats}`;
+    if (waiting) stats += " · press an arrow key / WASD to start";
+  }
+  $("stats").textContent = stats;
+  $("stats").classList.toggle("waiting", aht && waiting);
 }
 
 // ---------- events ----------
-$("scenario").onchange = async () => {
-  scenarioDefaults();
-  if (!build()) return;
+// After the scenario is rebuilt: pick a policy (2P) or a new partner population (AHT).
+async function rebuilt() {
+  if (!aht) return selectPolicy();
+  await refreshPopulation();
+  reset();
+}
+$("preset").onchange = async () => {
+  $("preset").blur(); // so the arrow keys drive the agent
+  build();
   policyOptions();
-  await selectPolicy();
+  await rebuilt();
 };
-$("layout").onchange = async () => {
-  if (!build()) return;
-  policyOptions();
-  await selectPolicy();
-};
-$("nAgents").onchange = async () => {
-  if (build()) await selectPolicy();
+$("mode").onchange = (e) => {
+  e.target.blur(); // so the arrow keys drive the agent, not the mode switch
+  setMode(e.target.value === "aht");
 };
 $("policy").onchange = selectPolicy;
 $("upload").onchange = (e) => e.target.files[0] && upload(e.target.files[0]);
@@ -222,21 +329,15 @@ addEventListener("drop", (e) => {
   if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]);
 });
 addEventListener("keydown", (e) => {
-  if (e.key === "Tab") {
-    e.preventDefault();
-    human = human + 1 < sc.world.agents.length ? human + 1 : -1;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.code.startsWith("Arrow")) e.preventDefault(); // don't scroll the page
+  for (const p of players) {
+    if (p.schemes.some((s) => inScheme(e.code, s))) {
+      p.joined = true;
+      waiting = false;
+    }
   }
-  if (e.key.startsWith("Arrow")) e.preventDefault();
 });
-canvas.onclick = (e) => {
-  const r = canvas.getBoundingClientRect();
-  const x = ((e.clientX - r.left) / r.width) * canvas.width;
-  const y = ((e.clientY - r.top) / r.height) * canvas.height;
-  human = sc.world.agents.findIndex((a) => {
-    const [ax, ay] = px(a.pos);
-    return Math.hypot(ax - x, ay - y) < len(a.shape.radius) + 8;
-  });
-};
 
 // ---------- main loop: one sim step every dt / speed seconds ----------
 let acc = 0;
@@ -244,7 +345,8 @@ let last = performance.now();
 function frame(now) {
   acc = Math.min(acc + ((now - last) / 1000) * +$("speed").value, 0.5);
   last = now;
-  if (playing && !busy && acc >= sc.world.dt) {
+  if (waiting) acc = 0;
+  if (playing && !waiting && !busy && acc >= sc.world.dt) {
     acc -= sc.world.dt;
     safeStep();
   }
@@ -252,8 +354,9 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-scenarioDefaults();
+presetOptions();
 build();
 policyOptions();
 await selectPolicy();
+if (location.hash === "#aht") await setMode(true);
 requestAnimationFrame(frame);

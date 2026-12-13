@@ -32,16 +32,22 @@ export async function loadPolicy(src) {
   return { artifact, act, reset };
 }
 
-// Arrow keys / WASD -> action in [-uRange, uRange]^2.
-const keys = new Set();
-addEventListener("keydown", (e) => keys.add(e.key));
-addEventListener("keyup", (e) => keys.delete(e.key));
-const held = (...ks) => (ks.some((k) => keys.has(k)) ? 1 : 0);
+// Key schemes by physical key (KeyboardEvent.code), so Caps Lock and non-QWERTY layouts work.
+export const SCHEMES = {
+  wasd: { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD" },
+  arrows: { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" },
+};
+export const inScheme = (code, scheme) => Object.values(SCHEMES[scheme]).includes(code);
 
-export function keyboardAction(uRange) {
-  const x = held("ArrowRight", "d") - held("ArrowLeft", "a");
-  const y = held("ArrowUp", "w") - held("ArrowDown", "s");
-  return [x * uRange, y * uRange];
+const keys = new Set();
+addEventListener("keydown", (e) => keys.add(e.code));
+addEventListener("keyup", (e) => keys.delete(e.code));
+addEventListener("blur", () => keys.clear()); // no stuck keys after switching windows
+
+// Held keys of the given schemes -> action in [-uRange, uRange]^2.
+export function keyboardAction(uRange, schemes) {
+  const held = (dir) => (schemes.some((s) => keys.has(SCHEMES[s][dir])) ? 1 : 0);
+  return [(held("right") - held("left")) * uRange, (held("up") - held("down")) * uRange];
 }
 
 export const randomAction = (uRange) => [0, 0].map(() => (Math.random() * 2 - 1) * uRange);

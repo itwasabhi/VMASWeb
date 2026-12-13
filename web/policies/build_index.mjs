@@ -5,8 +5,8 @@ const dir = new URL(".", import.meta.url);
 const index = readdirSync(dir)
   .filter((f) => f.endsWith(".json") && f !== "index.json")
   .map((file) => {
-    const { scenario, name } = JSON.parse(readFileSync(new URL(file, dir)));
-    return { file, scenario, name };
+    const { scenario, name, layout } = JSON.parse(readFileSync(new URL(file, dir)));
+    return { file, scenario, name, ...(layout && { layout }) };
   })
   .sort((a, b) => a.name.localeCompare(b.name));
 writeFileSync(new URL("index.json", dir), JSON.stringify(index, null, 2) + "\n");

@@ -8,24 +8,33 @@ from pathlib import Path
 import torch
 import vmas
 
-SCENARIOS = ("navigation", "transport")
+# Scenario -> the VMAS kwarg that picks its layout (None: no layouts).
+SCENARIOS = {"navigation": None, "transport": None, "rendezvous": "layout", "multi_agent_push": "layouts"}
 
 
-def prepare_artifact(policy, scenario, out_path, n_agents=4, name=None, description="", state=None):
+def scenario_kwargs(scenario, n_agents, layout=None):
+    """VMAS kwargs for `scenario` as the web sim builds it: defaults, except n_agents and layout."""
+    assert scenario in SCENARIOS, f"scenario must be one of {list(SCENARIOS)}"
+    assert layout is None or SCENARIOS[scenario], f"{scenario} has no layouts"
+    return {"n_agents": n_agents, **({SCENARIOS[scenario]: layout} if layout else {})}
+
+
+def prepare_artifact(policy, scenario, out_path, n_agents=4, name=None, description="", state=None, layout=None):
     """Export `policy` to `out_path` (a VMASWeb artifact .json).
 
     `policy` is any torch.nn.Module mapping observations of all agents,
     shape [n_agents, obs_dim], to continuous actions, shape [n_agents, act_dim].
     Use the deterministic part of your actor, e.g. for TorchRL the network that
     outputs the action mean ("loc"), not the TensorDict/ProbabilisticActor wrapper.
-    The scenario must use VMAS default kwargs (except n_agents).
+    The scenario must use VMAS default kwargs, except n_agents and, for scenarios
+    with layouts (rendezvous, multi_agent_push), `layout`: a layout name (None for
+    the VMAS default).
 
     Recurrent policies: pass `state={"h": shape, ...}`, any number of tensors of any
     shape. Then `policy(obs, *states)` must return `(action, *next_states)` in the same
     order. The page starts each episode from zeros and feeds each step's next state back in.
     """
-    assert scenario in SCENARIOS, f"scenario must be one of {SCENARIOS}"
-    env = vmas.make_env(scenario, num_envs=1, device="cpu", n_agents=n_agents)
+    env = vmas.make_env(scenario, num_envs=1, device="cpu", **scenario_kwargs(scenario, n_agents, layout))
     act_dim = env.get_agent_action_size(env.agents[0])
     state = {k: tuple(v) for k, v in (state or {}).items()}
 
@@ -71,6 +80,7 @@ def prepare_artifact(policy, scenario, out_path, n_agents=4, name=None, descript
         "description": description,
         "scenario": scenario,
         "n_agents": n_agents,
+        **({"layout": layout} if layout else {}),
         "obs_dim": obs.shape[1],
         "act_dim": act_dim,
         "u_range": float(env.agents[0].u_range),

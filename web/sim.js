@@ -1,5 +1,5 @@
 // Single-environment JS port of the VMAS physics (vmas/simulator/core.py).
-// Supports sphere and box shapes, holonomic agents, and lidar against spheres.
+// Supports sphere and box shapes, holonomic agents, friction, and lidar against spheres.
 
 export const DRAG = 0.25;
 export const COLLISION_FORCE = 100;
@@ -41,6 +41,8 @@ function entity(name, opts, defaults) {
     mass: 1,
     maxSpeed: null,
     color: [0.25, 0.25, 0.25],
+    linearFriction: null, // null: use the world's
+    angularFriction: null,
     collisionFilter: () => true,
     ...defaults,
     ...opts,
@@ -63,6 +65,7 @@ export const agent = (name, opts = {}) =>
     color: [0.25, 0.25, 0.75],
     uRange: 1,
     uMultiplier: 1,
+    fRange: null,
     lidar: null, // {nRays, maxRange, filter}
     u: [0, 0], // last action (after range/multiplier)
   });
@@ -75,24 +78,67 @@ function closestPointLine(linePos, lineRot, lineLength, p, limit = true) {
   return sub(linePos, scale(dir, Math.sign(d) * dist));
 }
 
-export function closestPointBox(b, p) {
+// The four sides of a box as [center, rot, length].
+function boxSides(b) {
   const v1 = [Math.cos(b.rot), Math.sin(b.rot)];
   const v2 = [Math.cos(b.rot + Math.PI / 2), Math.sin(b.rot + Math.PI / 2)];
   const { length: L, width: W } = b.shape;
-  const sides = [
+  return [
     [add(b.pos, scale(v1, L / 2)), b.rot + Math.PI / 2, W],
     [sub(b.pos, scale(v1, L / 2)), b.rot + Math.PI / 2, W],
     [add(b.pos, scale(v2, W / 2)), b.rot, L],
     [sub(b.pos, scale(v2, W / 2)), b.rot, L],
   ];
+}
+
+// Of candidate point pairs, the closest (the first one on ties).
+function closestPair(pairs) {
   let best = null;
   let bestD = Infinity;
-  for (const [pos, rot, len] of sides) {
-    const c = closestPointLine(pos, rot, len, p);
-    const d = norm(sub(p, c));
-    if (d < bestD) [best, bestD] = [c, d];
+  for (const pr of pairs) {
+    const d = norm(sub(pr[0], pr[1]));
+    if (d < bestD) [best, bestD] = [pr, d];
   }
   return best;
+}
+
+export function closestPointBox(b, p) {
+  return closestPair(boxSides(b).map(([pos, rot, len]) => [p, closestPointLine(pos, rot, len, p)]))[1];
+}
+
+// Closest points of two segments given as [center, rot, length] (physics._get_closest_points_line_line).
+function closestLineLine([p1, r1, l1], [p2, r2, l2]) {
+  const ends = (p, r, l) => [add(p, scale([Math.cos(r), Math.sin(r)], l / 2)), sub(p, scale([Math.cos(r), Math.sin(r)], l / 2))];
+  const [a1, a2] = ends(p1, r1, l1);
+  const [b1, b2] = ends(p2, r2, l2);
+  const r = sub(a2, a1);
+  const s = sub(b2, b1);
+  const rs = cross(r, s);
+  if (rs !== 0) {
+    const u = cross(sub(b1, a1), r) / rs;
+    const t = cross(sub(b1, a1), s) / rs;
+    if (u >= 0 && u <= 1 && t >= 0 && t <= 1) {
+      const i = add(a1, scale(r, t));
+      return [i, i];
+    }
+  }
+  return closestPair([
+    [a1, closestPointLine(p2, r2, l2, a1)],
+    [a2, closestPointLine(p2, r2, l2, a2)],
+    [closestPointLine(p1, r1, l1, b1), b1],
+    [closestPointLine(p1, r1, l1, b2), b2],
+  ]);
+}
+
+// Closest points of box b and a segment: [on box, on segment].
+const closestLineBox = (b, line) => closestPair(boxSides(b).map((side) => closestLineLine(side, line)));
+
+// Closest points of two boxes: [on a, on b] (physics._get_closest_box_box).
+export function closestBoxBox(a, b) {
+  return closestPair([
+    ...boxSides(a).map((side) => closestLineBox(b, side).reverse()),
+    ...boxSides(b).map((side) => closestLineBox(a, side)),
+  ]);
 }
 
 function innerPointBox(outside, surface, boxPos) {
@@ -105,8 +151,11 @@ function innerPointBox(outside, surface, boxPos) {
 
 // ---------- world ----------
 export class World {
-  constructor({ dt = 0.1, substeps = 1, xSemidim = null, ySemidim = null } = {}) {
-    Object.assign(this, { dt, substeps, xSemidim, ySemidim });
+  constructor({
+    dt = 0.1, substeps = 1, xSemidim = null, ySemidim = null,
+    collisionForce = COLLISION_FORCE, linearFriction = 0, angularFriction = 0,
+  } = {}) {
+    Object.assign(this, { dt, substeps, xSemidim, ySemidim, collisionForce, linearFriction, angularFriction });
     this.agents = [];
     this.landmarks = [];
   }
@@ -129,7 +178,7 @@ export class World {
     if (dist < 1e-6 || dist > distMin) return [0, 0];
     const x = (distMin - dist) / CONTACT_MARGIN;
     const penetration = (Math.max(x, 0) + Math.log1p(Math.exp(-Math.abs(x)))) * CONTACT_MARGIN;
-    return scale(delta, (COLLISION_FORCE * penetration) / dist);
+    return scale(delta, (this.collisionForce * penetration) / dist);
   }
 
   step() {
@@ -142,7 +191,10 @@ export class World {
         if (e.movable) F.set(e, add(F.get(e), f));
         if (e.rotatable) T.set(e, T.get(e) + t);
       };
-      for (const a of this.agents) addF(a, a.u);
+      for (const e of ents) {
+        if (e.isAgent) addF(e, e.u);
+        this.applyFriction(e, addF, subDt);
+      }
 
       for (let i = 0; i < ents.length; i++) {
         for (let j = i + 1; j < ents.length; j++) {
@@ -161,11 +213,33 @@ export class World {
             addF(sp, f);
             const fb = scale(f, -1);
             addF(bx, fb, cross(sub(closest, bx.pos), fb));
+          } else if (types === "box-box") {
+            const [pa, pb] = closestBoxBox(a, b);
+            const [ia, da] = innerPointBox(pb, pa, a.pos);
+            const [ib, db] = innerPointBox(pa, pb, b.pos);
+            const f = this.constraintForce(ia, ib, da + db + LINE_MIN_DIST);
+            const fb = scale(f, -1);
+            addF(a, f, cross(sub(pa, a.pos), f));
+            addF(b, fb, cross(sub(pb, b.pos), fb));
           }
         }
       }
 
       for (const e of ents) this.integrate(e, F.get(e), T.get(e), s === 0, subDt);
+    }
+  }
+
+  // Coulomb friction, as World._apply_friction_force: capped so it can't reverse the velocity.
+  applyFriction(e, addF, subDt) {
+    const lin = e.linearFriction ?? this.linearFriction;
+    const speed = norm(e.vel);
+    if (lin > 0 && speed > 0) {
+      addF(e, e.vel.map((v) => (-v / speed) * Math.min(lin * e.mass, (Math.abs(v) / subDt) * e.mass)));
+    }
+    const ang = e.angularFriction ?? this.angularFriction;
+    if (ang > 0 && e.angVel !== 0) {
+      const I = e.shape.inertia(e.mass);
+      addF(e, [0, 0], -Math.sign(e.angVel) * Math.min(ang * I, (Math.abs(e.angVel) / subDt) * I));
     }
   }
 
@@ -190,9 +264,11 @@ export class World {
     }
   }
 
-  // Set an agent's action as VMAS's env does: clamp to u_range, scale by u_multiplier.
+  // Set an agent's action as VMAS's env does: clamp to u_range, scale by u_multiplier
+  // (and the world clamps the force to f_range).
   setAction(a, u) {
     a.u = u.map((x) => clamp(x, -a.uRange, a.uRange) * a.uMultiplier);
+    if (a.fRange !== null) a.u = a.u.map((x) => clamp(x, -a.fRange, a.fRange));
   }
 
   // Lidar distances (spheres only), angles linspace(0, 2pi, n+1)[:n] + rot.

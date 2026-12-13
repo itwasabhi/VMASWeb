@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { scenarios } from "../scenarios/index.js";
+import { rng } from "../sim.js";
 
 const TOL = 1e-4;
 const close = (a, b, what) =>
@@ -14,8 +15,9 @@ const close = (a, b, what) =>
 for (const name of Object.keys(scenarios)) {
   test(name, () => {
     const fx = JSON.parse(readFileSync(new URL(`fixtures/${name}.json`, import.meta.url)));
-    const sc = scenarios[name].make({ nAgents: fx.n_agents });
+    const sc = scenarios[name].make({ nAgents: fx.n_agents, layout: fx.layout ?? undefined });
     const { world } = sc;
+    sc.reset(rng(0)); // initialise scenario state that isn't in the entities (e.g. active obstacles)
     world.setState(fx.steps[0].state);
     sc.rewards(); // prime reward shaping from the initial state
 
@@ -23,6 +25,7 @@ for (const name of Object.keys(scenarios)) {
       world.setState(s.state); // one-step check from the recorded state
       world.agents.forEach((a, i) => world.setAction(a, s.actions[i]));
       world.step();
+      sc.postStep?.();
       const next = world.getState();
       for (const k of ["pos", "vel", "rot", "angVel"]) {
         close(next.map((e) => [e[k]].flat()), s.next.map((e) => [e[k]].flat()), `step ${t} ${k}`);

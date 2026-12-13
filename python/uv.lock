@@ -1713,7 +1713,7 @@ wheels = [
 [[package]]
 name = "vmas"
 version = "1.5.2"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/itwasabhi/VectorizedMultiAgentSimulator?branch=pmr_mapush#e1d7cc3d42272db12a2d857e27a3f31c59804743" }
 dependencies = [
     { name = "gym" },
     { name = "gym-notices" },
@@ -1725,7 +1725,6 @@ dependencies = [
     { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ca/04/ac5f628218172aff7196960d87dccfa8aa228673cfdee6cf115bcd06221e/vmas-1.5.2.tar.gz", hash = "sha256:b75f07023dc28904290a31ff927a7137ed461e34f855595fcdb86bc1f5930873", size = 217967, upload-time = "2025-11-10T10:06:33.355Z" }
 
 [[package]]
 name = "vmasweb"
@@ -1755,6 +1754,6 @@ requires-dist = [
     { name = "onnxscript" },
     { name = "torch" },
     { name = "torchrl", marker = "extra == 'train'" },
-    { name = "vmas" },
+    { name = "vmas", git = "https://github.com/itwasabhi/VectorizedMultiAgentSimulator?branch=pmr_mapush" },
 ]
 provides-extras = ["train"]

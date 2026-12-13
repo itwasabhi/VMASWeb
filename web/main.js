@@ -3,7 +3,7 @@ import { rng } from "./sim.js";
 import { loadPolicy, keyboardAction, randomAction } from "./controllers.js";
 
 const MAX_STEPS = 200;
-const VIEW = 1.3; // half-width of the visible world
+const VIEW = 1.3; // default half-width of the visible world
 const $ = (id) => document.getElementById(id);
 const canvas = $("canvas");
 const ctx = canvas.getContext("2d");
@@ -14,12 +14,39 @@ let sc, t, ret, human = -1, playing = true, busy = false;
 
 // ---------- setup ----------
 for (const name of Object.keys(scenarios)) $("scenario").add(new Option(name, name));
-$("nAgents").value = 4;
+const mod = () => scenarios[$("scenario").value];
+const layout = () => (mod().layouts ? $("layout").value : undefined);
 
+// Scenario changed: default agent count and layout list.
+function scenarioDefaults() {
+  const { layouts, defaults = {} } = mod();
+  $("nAgents").value = defaults.nAgents ?? 4;
+  $("layoutLabel").hidden = !layouts;
+  $("layout").length = 0;
+  for (const name of Object.keys(layouts ?? {}).sort((a, b) => (b === defaults.layout) - (a === defaults.layout))) {
+    $("layout").add(new Option(name, name));
+  }
+}
+
+// Rebuild the scenario from the controls; on a bad combination keep the current one.
+let built = {}; // controls of the current scenario
 function build() {
-  sc = scenarios[$("scenario").value].make({ nAgents: +$("nAgents").value });
+  try {
+    sc = mod().make({ nAgents: +$("nAgents").value, layout: layout() });
+  } catch (e) {
+    status("Scenario error: " + e.message);
+    if (built.scenario) {
+      if (built.scenario !== $("scenario").value) ($("scenario").value = built.scenario), scenarioDefaults();
+      $("layout").value = built.layout;
+      $("nAgents").value = built.nAgents;
+    }
+    return false;
+  }
+  built = { scenario: $("scenario").value, layout: $("layout").value, nAgents: $("nAgents").value };
+  status("");
   human = -1;
   reset();
+  return true;
 }
 
 function reset() {
@@ -32,11 +59,10 @@ function reset() {
 function policyOptions() {
   const sel = $("policy");
   sel.length = 0;
-  for (const p of manifest.filter((p) => p.scenario === $("scenario").value)) {
-    sel.add(new Option(p.name, "policies/" + p.file));
-  }
+  const fits = (p) => p.scenario === $("scenario").value && (p.layout ?? mod().defaults?.layout) === layout();
+  for (const p of manifest.filter(fits)) sel.add(new Option(p.name, "policies/" + p.file));
   for (const [key, p] of policies) {
-    if (key.startsWith("upload:") && p.artifact.scenario === $("scenario").value) sel.add(new Option(p.artifact.name, key));
+    if (key.startsWith("upload:") && fits(p.artifact)) sel.add(new Option(p.artifact.name, key));
   }
   sel.add(new Option("Random", "random"));
   sel.add(new Option("Idle", "idle"));
@@ -53,7 +79,7 @@ async function selectPolicy() {
     reset();
     if (artifact.n_agents !== sc.world.agents.length) {
       $("nAgents").value = artifact.n_agents;
-      build();
+      if (!build()) throw new Error(`can't build the scenario with ${artifact.n_agents} agents`);
     }
     const obsDim = sc.observe(sc.world.agents[0]).length;
     if (artifact.obs_dim !== obsDim) throw new Error(`policy expects obs_dim ${artifact.obs_dim}, scenario gives ${obsDim}`);
@@ -70,6 +96,10 @@ async function upload(file) {
     const key = "upload:" + file.name;
     policies.set(key, p);
     $("scenario").value = p.artifact.scenario;
+    scenarioDefaults();
+    if (p.artifact.layout) $("layout").value = p.artifact.layout;
+    if (layout() !== (p.artifact.layout ?? mod().defaults?.layout)) throw new Error(`unknown layout "${p.artifact.layout}"`);
+    $("nAgents").value = p.artifact.n_agents;
     build();
     policyOptions();
     $("policy").value = key;
@@ -98,6 +128,7 @@ async function step() {
     cur.world.setAction(a, u);
   });
   cur.world.step();
+  cur.postStep?.();
   const r = cur.rewards();
   ret += r.reduce((x, y) => x + y, 0) / r.length;
   t++;
@@ -112,8 +143,9 @@ function safeStep() {
 }
 
 // ---------- rendering ----------
-const px = (p) => [((p[0] + VIEW) / (2 * VIEW)) * canvas.width, ((VIEW - p[1]) / (2 * VIEW)) * canvas.height];
-const len = (d) => (d / (2 * VIEW)) * canvas.width;
+const view = () => sc.view ?? VIEW;
+const px = (p) => [((p[0] + view()) / (2 * view())) * canvas.width, ((view() - p[1]) / (2 * view())) * canvas.height];
+const len = (d) => (d / (2 * view())) * canvas.width;
 const rgba = (c, a) => `rgba(${c.map((x) => Math.round(x * 255)).join(",")},${a})`;
 
 function draw() {
@@ -166,13 +198,18 @@ function draw() {
 
 // ---------- events ----------
 $("scenario").onchange = async () => {
-  build();
+  scenarioDefaults();
+  if (!build()) return;
+  policyOptions();
+  await selectPolicy();
+};
+$("layout").onchange = async () => {
+  if (!build()) return;
   policyOptions();
   await selectPolicy();
 };
 $("nAgents").onchange = async () => {
-  build();
-  await selectPolicy();
+  if (build()) await selectPolicy();
 };
 $("policy").onchange = selectPolicy;
 $("upload").onchange = (e) => e.target.files[0] && upload(e.target.files[0]);
@@ -215,6 +252,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+scenarioDefaults();
 build();
 policyOptions();
 await selectPolicy();

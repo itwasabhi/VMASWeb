@@ -17,3 +17,6 @@ packages = ["vmasweb"]
 
 [tool.setuptools.package-data]
 vmasweb = ["configs/*.yaml"]
+
+[tool.uv.sources]
+vmas = { git = "https://github.com/itwasabhi/VectorizedMultiAgentSimulator", branch = "pmr_mapush" }

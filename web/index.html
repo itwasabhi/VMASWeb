@@ -15,6 +15,7 @@
     .row { display: flex; gap: 6px; }
     button { flex: 1; padding: 6px; }
     #status { color: #b00; }
+    [hidden] { display: none !important; }
     .help { color: #666; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
@@ -26,6 +27,7 @@
     <aside>
       <h1>VMASWeb</h1>
       <label>Scenario <select id="scenario"></select></label>
+      <label id="layoutLabel">Layout <select id="layout"></select></label>
       <label>Agents <input id="nAgents" type="number" min="1" max="12"></label>
       <label>Policy <select id="policy"></select></label>
       <label>Upload policy (.json) <input id="upload" type="file" accept=".json"></label>

@@ -23,6 +23,7 @@ defaults:
 
 scenario: navigation
 n_agents: 4
+layout: null  # rendezvous / multi_agent_push layout name; null for the VMAS default
 out: null  # artifact path; defaults to web/policies/<scenario>_mappo.json (bundled into the site)
 seed: 0
 
@@ -88,8 +89,7 @@ training_env:
     max_steps: ${env.max_steps}
     device: ${train.device}
     seed: ${seed}
-    scenario_kwargs:
-      n_agents: ${n_agents}  # everything else stays at VMAS defaults, like the web sim
+    scenario_kwargs: {}  # set by train.py: n_agents and layout, the rest stays at VMAS defaults like the web sim
   transform:
     in_keys: [[agents, reward]]
     out_keys: [[agents, episode_reward]]
